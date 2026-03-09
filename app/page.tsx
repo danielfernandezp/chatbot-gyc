@@ -9,7 +9,7 @@ type Message = {
 };
 
 const MENSAJE_INICIAL =
-  "Hola, soy el asistente virtual de GYC. Puedo ayudarte con información de nuestros servicios y darte una cotización referencial rápida. Indícame qué servicio necesitas y la cantidad aproximada.";
+  "Hola, soy el asistente virtual de GYC. Puedo ayudarte con información de nuestros servicios y brindarte una cotización estimada rápida. Indícame qué servicio necesitas y la cantidad aproximada, si ya la tienes.";
 
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([
@@ -90,19 +90,19 @@ export default function Home() {
               className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
             >
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-sm ${
+                className={`max-w-[85%] rounded-2xl px-4 py-3 shadow-sm ${
                   m.role === "user"
                     ? "bg-slate-800 text-white"
-                    : "bg-slate-200 text-slate-800"
+                    : "bg-white text-slate-800 ring-1 ring-slate-200/80"
                 }`}
               >
-                <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.content}</p>
               </div>
             </div>
           ))}
           {loading && (
             <div className="flex justify-start">
-              <div className="rounded-2xl bg-slate-200 px-4 py-3 text-sm text-slate-600">
+              <div className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-200/80">
                 Escribiendo...
               </div>
             </div>
@@ -123,7 +123,7 @@ export default function Home() {
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="rounded-xl bg-slate-800 px-5 py-3 font-medium text-white transition hover:bg-slate-700 disabled:opacity-50 disabled:hover:bg-slate-800"
+            className="rounded-xl bg-slate-800 px-5 py-3 font-medium text-white transition-colors hover:bg-slate-700 disabled:opacity-50 disabled:hover:bg-slate-800"
           >
             Enviar
           </button>
