@@ -229,7 +229,7 @@ function tryDeterministicReply(
 
   // Determinar cantidad y unidad
   let q = quantity;
-  let u = unit ?? (tar.unit as "m2" | "ml" | "punto" | "kg" | "unidad");
+  let u = unit ?? (tar.unit as "m2" | "m²" | "ml" | "punto" | "kg" | "unidad");
 
   if (u === "m²") u = "m2";
   const expectedUnit = tar.unit === "m²" ? "m2" : tar.unit;
