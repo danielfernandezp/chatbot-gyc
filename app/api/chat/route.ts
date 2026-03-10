@@ -34,6 +34,98 @@ const TARIFFS: Record<string, { price: number | null; unit: string; label: strin
 
 type ConvContext = { category?: string; subservice?: string; serviceKey?: string };
 
+type LeadInfo = {
+  name?: string;
+  district?: string;
+  phone?: string;
+  email?: string;
+};
+
+type LastQuote = {
+  service?: string;
+  quantity?: number;
+  unit?: string;
+  total?: number;
+  quoteText?: string;
+} | null;
+
+type ChatRequestBody = {
+  messages: Array<{ role: string; content: string }>;
+  lastQuote?: LastQuote;
+};
+
+function detectLeadInfo(text: string): LeadInfo {
+  const result: LeadInfo = {};
+  const normalized = text.trim();
+
+  if (!normalized) return result;
+
+  const emailMatch = normalized.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (emailMatch) {
+    result.email = emailMatch[0];
+  }
+
+  const phoneMatch = normalized.match(/\b9\d{8}\b/);
+  if (phoneMatch) {
+    result.phone = phoneMatch[0];
+  }
+
+  const parts = normalized.split(/[,;\n]+/).map((p) => p.trim()).filter(Boolean);
+
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (result.email && part.includes(result.email)) continue;
+    if (result.phone && part.includes(result.phone)) continue;
+
+    if (!result.district && /distrito|la molina|miraflores|san isidro|san borja|surco|pueblo libre|lince|magdalena|jesús maría|jesus maria|san miguel/.test(lower)) {
+      result.district = part;
+      continue;
+    }
+
+    if (!result.name && /^[a-záéíóúñ\s]+$/i.test(part) && part.split(/\s+/).length <= 4) {
+      result.name = part;
+      continue;
+    }
+
+    if (!result.district && !/\d/.test(part) && part.length <= 40) {
+      result.district = part;
+    }
+  }
+
+  return result;
+}
+
+function isLikelyLead(text: string, info: LeadInfo): boolean {
+  const normalized = text.toLowerCase();
+
+  const hasEmail = !!info.email;
+  const hasPhone = !!info.phone;
+  const hasNameLike = !!info.name;
+  const hasDistrictLike = !!info.district;
+
+  const hasContactKeywords = /\b(nombre|distrito|ubicación|ubicacion|celular|tel[eé]fono|telefono|correo|email|whatsapp)\b/.test(
+    normalized
+  );
+
+  const hasLeadCombo =
+    (hasEmail && (hasPhone || hasNameLike || hasDistrictLike)) ||
+    (hasPhone && (hasEmail || hasNameLike || hasDistrictLike)) ||
+    (hasNameLike && hasDistrictLike && (hasPhone || hasEmail));
+
+  if (hasLeadCombo) return true;
+
+  if ((hasEmail || hasPhone) && hasContactKeywords) {
+    return true;
+  }
+
+  const looksLikeCsvContact =
+    (hasEmail || hasPhone) && /,/.test(text) && text.split(/[,;\n]+/).length >= 3;
+
+  if (looksLikeCsvContact) return true;
+
+  return false;
+}
+
 function extractQuantity(text: string): number | null {
   const normalized = text.replace(/,/g, ".").replace(/\s/g, " ");
   const match = normalized.match(/(\d+(?:\.\d+)?)\s*(?:m²|m2|metros?\s*cuadrados?|ml|metros?\s*lineales?|puntos?|kg|kilos?|unidades?)?/i)
@@ -284,7 +376,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = (await request.json()) as ChatRequestBody;
     const messages = body.messages as Array<{ role: string; content: string }>;
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -298,9 +390,23 @@ export async function POST(request: Request) {
     const lastContent = lastMessage?.role === "user" ? (lastMessage.content || "").trim() : "";
 
     if (lastContent) {
+      const leadInfo = detectLeadInfo(lastContent);
+      const isLead = isLikelyLead(lastContent, leadInfo);
+
+      if (isLead) {
+        return NextResponse.json({
+          reply:
+            "Gracias por compartir tus datos. Nuestro equipo de GYC se pondrá en contacto contigo para confirmar la cotización y coordinar el servicio.",
+          lead: { sent: false },
+        });
+      }
+
       const deterministicReply = tryDeterministicReply(lastContent, messages);
       if (deterministicReply) {
-        return NextResponse.json({ reply: deterministicReply });
+        return NextResponse.json({
+          reply: deterministicReply,
+          quote: body.lastQuote ?? null,
+        });
       }
     }
 
@@ -321,7 +427,7 @@ export async function POST(request: Request) {
     const reply =
       chatCompletion.choices[0]?.message?.content?.trim() ?? "No pude generar una respuesta.";
 
-    return NextResponse.json({ reply });
+    return NextResponse.json({ reply, quote: body.lastQuote ?? null });
   } catch (err) {
     console.error("Error en /api/chat:", err);
     return NextResponse.json(
