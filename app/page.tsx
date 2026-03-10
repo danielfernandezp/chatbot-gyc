@@ -132,22 +132,38 @@ export default function Home() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Error en la petición");
 
+      const replyText: string = data.reply;
+
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: data.reply,
+        content: replyText,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
 
-      if (data.quote) {
+      if (typeof replyText === "string" && replyText.includes("Cotización estimada:")) {
+        const serviceMatch = replyText.match(/^- Servicio:\s*(.+)$/m);
+        const quantityMatch = replyText.match(/^- Cantidad:\s*(.+)$/m);
+
+        const service =
+          serviceMatch && serviceMatch[1] ? serviceMatch[1].trim() : undefined;
+
+        let quantity: number | undefined;
+        if (quantityMatch && quantityMatch[1]) {
+          const numMatch = quantityMatch[1].match(/(\d+(?:[.,]\d+)?)/);
+          if (numMatch && numMatch[1]) {
+            const parsed = parseFloat(numMatch[1].replace(",", "."));
+            if (!Number.isNaN(parsed)) {
+              quantity = parsed;
+            }
+          }
+        }
+
         const quote: QuoteSummary = {
-          service: data.quote.service,
-          quantity: data.quote.quantity,
-          unit: data.quote.unit,
-          total: data.quote.total,
-          quoteText:
-            typeof data.quote.quoteText === "string" ? data.quote.quoteText : data.reply,
+          service,
+          quantity,
+          quoteText: replyText,
         };
         setLastQuote(quote);
       }
@@ -177,7 +193,7 @@ export default function Home() {
             email: leadInfo.email,
             service: lastQuote?.service,
             quantity: lastQuote?.quantity,
-            quoteText: lastQuote?.quoteText ?? data.reply,
+            quoteText: lastQuote?.quoteText,
             conversationSummary,
           };
 
