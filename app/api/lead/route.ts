@@ -16,6 +16,14 @@ export async function sendLeadEmail(payload: LeadPayload) {
   const apiKey = process.env.RESEND_API_KEY;
   const receiver = process.env.LEAD_RECEIVER_EMAIL;
 
+  console.log("API LEAD ACTIVADA");
+  console.log(
+    "RESEND_API_KEY configurada:",
+    apiKey ? `${apiKey.slice(0, 4)}****${apiKey.slice(-4)}` : "NO DEFINIDA"
+  );
+  console.log("LEAD_RECEIVER_EMAIL:", receiver);
+  console.log("PAYLOAD RECIBIDO:", JSON.stringify(payload, null, 2));
+
   if (!apiKey || !receiver) {
     console.error(
       "Faltan variables de entorno para Resend. RESEND_API_KEY o LEAD_RECEIVER_EMAIL no configuradas."
@@ -105,24 +113,43 @@ export async function sendLeadEmail(payload: LeadPayload) {
     </div>
   `;
 
-  await resend.emails.send({
+  const { data, error } = await resend.emails.send({
     from: "GYC Chatbot <onboarding@resend.dev>",
-    to: receiver,
+    to: [receiver],
     subject: "Nuevo lead desde chatbot GYC",
     html,
   });
+
+  console.log(
+    "RESEND RESULT:",
+    JSON.stringify(
+      {
+        data,
+        error,
+      },
+      null,
+      2
+    )
+  );
+
+  if (error) {
+    console.error("RESEND ERROR:", error);
+    throw error;
+  }
+
+  console.log("RESEND DATA:", data);
+  return data;
 }
 
 export async function POST(request: Request) {
-  console.log("API LEAD ACTIVADA");
   try {
     const payload = (await request.json()) as LeadPayload;
-    await sendLeadEmail(payload);
-    return NextResponse.json({ ok: true });
+    const data = await sendLeadEmail(payload);
+    return NextResponse.json({ ok: true, data });
   } catch (error) {
     console.error("Error al enviar correo de lead:", error);
     return NextResponse.json(
-      { ok: false, error: "No se pudo enviar el correo de lead" },
+      { ok: false, error },
       { status: 500 }
     );
   }
