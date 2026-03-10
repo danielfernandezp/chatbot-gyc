@@ -23,6 +23,9 @@ type QuoteSummary = {
   quoteText?: string;
 } | null;
 
+const LEAD_CONFIRMATION_MESSAGE =
+  "Gracias por compartir tus datos. Nuestro equipo de GYC se pondrá en contacto contigo para confirmar la cotización y coordinar el servicio.";
+
 function detectLeadInfo(text: string): LeadInfo {
   const result: LeadInfo = {};
   const normalized = text.trim();
@@ -46,7 +49,12 @@ function detectLeadInfo(text: string): LeadInfo {
     if (result.email && part.includes(result.email)) continue;
     if (result.phone && part.includes(result.phone)) continue;
 
-    if (!result.district && /distrito|la molina|miraflores|san isidro|san borja|surco|pueblo libre|lince|magdalena|jesús maría|jesus maria|san miguel/.test(lower)) {
+    if (
+      !result.district &&
+      /distrito|la molina|miraflores|san isidro|san borja|surco|pueblo libre|lince|magdalena|jesús maría|jesus maria|san miguel/.test(
+        lower
+      )
+    ) {
       result.district = part;
       continue;
     }
@@ -64,35 +72,15 @@ function detectLeadInfo(text: string): LeadInfo {
   return result;
 }
 
-function isLikelyLead(text: string, info: LeadInfo): boolean {
-  const normalized = text.toLowerCase();
+function buildConversationSummary(messages: Message[], lastUser?: Message, lastAssistant?: Message) {
+  const all: Message[] = [...messages];
+  if (lastUser) all.push(lastUser);
+  if (lastAssistant) all.push(lastAssistant);
 
-  const hasEmail = !!info.email;
-  const hasPhone = !!info.phone;
-  const hasNameLike = !!info.name;
-  const hasDistrictLike = !!info.district;
-
-  const hasContactKeywords = /\b(nombre|distrito|ubicación|ubicacion|celular|tel[eé]fono|telefono|correo|email|whatsapp)\b/.test(
-    normalized
-  );
-
-  const hasLeadCombo =
-    (hasEmail && (hasPhone || hasNameLike || hasDistrictLike)) ||
-    (hasPhone && (hasEmail || hasNameLike || hasDistrictLike)) ||
-    (hasNameLike && hasDistrictLike && (hasPhone || hasEmail));
-
-  if (hasLeadCombo) return true;
-
-  if ((hasEmail || hasPhone) && hasContactKeywords) {
-    return true;
-  }
-
-  const looksLikeCsvContact =
-    (hasEmail || hasPhone) && /,/.test(text) && text.split(/[,;\n]+/).length >= 3;
-
-  if (looksLikeCsvContact) return true;
-
-  return false;
+  return all
+    .map((m) => `${m.role === "user" ? "Usuario" : "Asistente"}: ${m.content}`)
+    .join("\n")
+    .slice(0, 2000);
 }
 
 const MENSAJE_INICIAL =
@@ -105,8 +93,6 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [lastQuote, setLastQuote] = useState<QuoteSummary>(null);
-  const [awaitingContact, setAwaitingContact] = useState(false);
-  const [leadHandled, setLeadHandled] = useState(false);
   const [leadSent, setLeadSent] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -129,54 +115,11 @@ export default function Home() {
     setLoading(true);
 
     try {
-      const leadInfo = detectLeadInfo(text);
-      const isLead = isLikelyLead(text, leadInfo);
-
-      console.log("[chat] Mensaje enviado:", text);
-      console.log("[chat] Detección de lead:", { isLead, leadInfo, lastQuote, awaitingContact, leadSent });
-
-      // Solo consideramos lead real cuando ya hubo una cotización previa
-      const shouldSendLead = isLead && !!lastQuote && !leadSent;
-
-      if (shouldSendLead) {
-        const conversationSummary = [...messages, userMessage]
-          .map((m) => `${m.role === "user" ? "Usuario" : "Asistente"}: ${m.content}`)
-          .join("\n")
-          .slice(0, 2000);
-
-        const payload = {
-          name: leadInfo.name,
-          district: leadInfo.district,
-          phone: leadInfo.phone,
-          email: leadInfo.email,
-          service: lastQuote?.service,
-          quantity: lastQuote?.quantity,
-          quoteText: lastQuote?.quoteText,
-          conversationSummary,
-        };
-
-        console.log("[chat] Enviando lead a /api/lead", payload);
-
-        try {
-          const leadRes = await fetch("/api/lead", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const leadData = await leadRes.json().catch(() => ({}));
-          console.log("[chat] Respuesta /api/lead:", leadRes.status, leadData);
-          setLeadSent(true);
-          setLeadHandled(true);
-          setAwaitingContact(false);
-        } catch (leadErr) {
-          console.error("[chat] Error llamando a /api/lead:", leadErr);
-        }
-      }
-
       const history = [...messages, userMessage].map((m) => ({
         role: m.role,
         content: m.content,
       }));
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -189,21 +132,12 @@ export default function Home() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Error en la petición");
 
-      if (data.lead) {
-        const assistantMessage: Message = {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: data.reply,
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
-        return;
-      }
-
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
         role: "assistant",
         content: data.reply,
       };
+
       setMessages((prev) => [...prev, assistantMessage]);
 
       if (data.quote) {
@@ -212,10 +146,58 @@ export default function Home() {
           quantity: data.quote.quantity,
           unit: data.quote.unit,
           total: data.quote.total,
-          quoteText: typeof data.quote.quoteText === "string" ? data.quote.quoteText : data.reply,
+          quoteText:
+            typeof data.quote.quoteText === "string" ? data.quote.quoteText : data.reply,
         };
         setLastQuote(quote);
-        setAwaitingContact(true);
+      }
+
+      const isConfirmation =
+        typeof data.reply === "string" &&
+        data.reply.includes("Gracias por compartir tus datos.") &&
+        data.reply.includes(
+          "Nuestro equipo de GYC se pondrá en contacto contigo para confirmar la cotización y coordinar el servicio."
+        );
+
+      if (isConfirmation && !leadSent) {
+        const leadInfo = detectLeadInfo(text);
+        const hasLeadCore = !!(leadInfo.email || leadInfo.phone);
+
+        if (hasLeadCore) {
+          const conversationSummary = buildConversationSummary(
+            messages,
+            userMessage,
+            assistantMessage
+          );
+
+          const payload = {
+            name: leadInfo.name,
+            district: leadInfo.district,
+            phone: leadInfo.phone,
+            email: leadInfo.email,
+            service: lastQuote?.service,
+            quantity: lastQuote?.quantity,
+            quoteText: lastQuote?.quoteText ?? data.reply,
+            conversationSummary,
+          };
+
+          console.log("[chat] Enviando lead a /api/lead", payload);
+
+          try {
+            const leadRes = await fetch("/api/lead", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const leadData = await leadRes.json().catch(() => ({}));
+            console.log("[chat] Respuesta /api/lead:", leadRes.status, leadData);
+            setLeadSent(true);
+          } catch (leadErr) {
+            console.error("[chat] Error llamando a /api/lead:", leadErr);
+          }
+        } else {
+          console.log("[chat] No se detectaron datos suficientes de lead en el mensaje del usuario");
+        }
       }
     } catch (err) {
       const errorMsg =
