@@ -45,21 +45,32 @@ export async function sendLeadEmail(payload: LeadPayload) {
   } = payload;
 
   const now = new Date();
-  const formattedDate = now.toLocaleString("es-PE", {
+  const dateFormatter = new Intl.DateTimeFormat("es-PE", {
     timeZone: "America/Lima",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
   });
+  const dateParts = dateFormatter.formatToParts(now);
+  const getPart = (type: string) =>
+    dateParts.find((p) => p.type === type)?.value ?? "";
+  const orderCode = `${getPart("day")}${getPart("month")}${getPart("year")}${getPart(
+    "hour"
+  )}${getPart("minute")}${getPart("second")}`;
+  const formattedDate = `${getPart("day")}/${getPart("month")}/${getPart(
+    "year"
+  )} ${getPart("hour")}:${getPart("minute")}`;
 
   const safe = (value?: string | number | null) =>
     value === undefined || value === null || value === "" ? "No especificado" : String(value);
 
   const html = `
     <div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #0f172a; font-size: 14px; line-height: 1.5;">
-      <h1 style="font-size: 18px; margin-bottom: 12px;">Nuevo lead desde chatbot GYC</h1>
+      <h1 style="font-size: 18px; margin-bottom: 12px;">Pedido ${orderCode} desde chatbot GYC</h1>
       <p style="margin-bottom: 12px;">Se ha recibido un nuevo registro de interés desde el chatbot cotizador de GYC.</p>
 
       <h2 style="font-size: 16px; margin: 16px 0 8px;">Datos de contacto</h2>
@@ -116,7 +127,7 @@ export async function sendLeadEmail(payload: LeadPayload) {
   const { data, error } = await resend.emails.send({
     from: "GYC Chatbot <onboarding@resend.dev>",
     to: [receiver],
-    subject: "Nuevo lead desde chatbot GYC",
+    subject: `Pedido ${orderCode} desde chatbot GYC`,
     html,
   });
 
